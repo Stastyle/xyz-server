@@ -6,7 +6,10 @@ services:
       - xyz-data:/data
     restart: unless-stopped
     networks:
-      - internal-proxy
+      internal-proxy:
+        # Fixed address: the reverse proxy (Nginx Proxy Manager) resolves "xyz-server" only when
+        # it loads its config, so if a redeploy changed the container's IP it would answer 502.
+        ipv4_address: 172.26.0.10
 
 volumes:
   xyz-data:
