@@ -30,29 +30,34 @@ Requirements: `git`, `docker compose`, `flock` (part of util-linux) and `cron`.
        IdentitiesOnly yes
    ```
 
-2. **Replace the existing copy of the code with a clone.**
-   Clone into a directory with the *same name* as the one the server runs from today.
-   Docker Compose prefixes the volume name with the directory name, so a different name
-   would start the server with an empty data volume (the old data would still exist, under the old name).
+2. **Clone the repo** into a directory named `xyz-server`.
+   Docker Compose prefixes the volume name with the directory name, so the name must match the
+   Compose project the container already runs under (`xyz-server` → volume `xyz-server_xyz-data`).
+   A different name would start the server with an empty data volume
+   (the old data would still exist, under the old name).
 
    ```sh
-   cd /path/to/parent
-   docker compose -f xyz-server/docker-compose.yml down    # volumes are kept
-   mv xyz-server xyz-server.old
-   git clone git@github-xyz-server:Stastyle/xyz-server.git xyz-server
+   git clone git@github-xyz-server:Stastyle/xyz-server.git ~/xyz-server
    ```
 
 3. **Run the first deploy by hand** and check the maps are still there:
 
    ```sh
-   sh xyz-server/deploy/auto-update.sh
+   sh ~/xyz-server/deploy/auto-update.sh
    ```
 
 4. **Schedule it** — `crontab -e`, as a user that may run `docker`:
 
    ```
-   */5 * * * * sh /path/to/parent/xyz-server/deploy/auto-update.sh >> /var/log/xyz-server-update.log 2>&1
+   */5 * * * * sh $HOME/xyz-server/deploy/auto-update.sh >> $HOME/.local/state/xyz-server-deploy/deploy.log 2>&1
    ```
+
+## Current installation
+
+Installed on the office server (`office-server`, user `stastyle`) on 2026-11-19:
+checkout in `~/xyz-server`, log in `~/.local/state/xyz-server-deploy/deploy.log`.
+A copy of the database from before the projects migration is kept in the data volume
+as `db.sqlite.bak-before-projects`.
 
 ## Day to day
 
