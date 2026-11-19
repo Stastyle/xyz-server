@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XYZ Map Server</title>
+<meta name="description" content="Upload GeoTIFF maps and serve them as XYZ tiles">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0b0e17;
+  --bg-surface: #111827;
+  --bg-card: #1a2035;
+  --bg-card-hover: #1e2642;
+  --border: #2a3150;
+  --border-focus: #6366f1;
+  --primary: #818cf8;
+  --primary-hover: #6366f1;
+  --primary-glow: rgba(99,102,241,.25);
+  --danger: #f87171;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --text: #e2e8f0;
+  --text-muted: #8892b0;
+  --text-dim: #5a6484;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --transition: .2s ease;
+  --font: 'Heebo', -apple-system, 'Segoe UI', sans-serif;
+}
+
+html { font-size: 15px; }
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select { font-family: var(--font); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ── Layout ─────────────────────────────────────── */
+
+.shell { max-width: 1200px; margin: 0 auto; padding: 0 20px 48px; }
+
+header {
+  padding: 24px 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.version {
+  font-size: .7rem;
+  font-weight: 500;
+  color: var(--text);
+  background: rgba(255,255,255,.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.view { animation: fadeIn .2s ease; }
+.view[hidden] { display: none; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.view-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.view-head h2 { font-size: 1.3rem; font-weight: 600; word-break: break-word; }
+.view-head .spacer { flex: 1; }
+
+/* ── Buttons ────────────────────────────────────── */
+
+.btn {
+  border: none;
+  font-size: .85rem;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: var(--transition);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.btn-primary { background: var(--primary-hover); color: #fff; box-shadow: 0 2px 10px var(--primary-glow); }
+.btn-primary:hover { background: #4f46e5; }
+.btn-soft { background: rgba(129,140,248,.12); color: var(--primary); }
+.btn-soft:hover { background: rgba(129,140,248,.22); }
+.btn-soft.copied { background: rgba(52,211,153,.15); color: var(--success); }
+.btn-ghost { background: transparent; color: var(--text-muted); }
+.btn-ghost:hover { background: rgba(255,255,255,.08); color: var(--text); }
+.btn-danger { background: rgba(248,113,113,.1); color: var(--danger); }
+.btn-danger:hover { background: rgba(248,113,113,.2); }
+.btn-icon { padding: 7px 9px; }
+
+/* ── Project grid ───────────────────────────────── */
+
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 18px;
+}
+
+.project-card {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  overflow: hidden;
+  transition: var(--transition);
+}
+
+.project-card:hover, .project-card:focus-within {
+  border-color: var(--border-focus);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(0,0,0,.35);
+}
+
+.pc-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.pc-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3.2rem;
+  background: linear-gradient(135deg, #1e2642, #141a2e);
+}
+
+.pc-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.pc-info {
+  position: relative;
+  padding: 36px 14px 12px;
+  background: linear-gradient(to top, rgba(11,14,23,.95) 45%, rgba(11,14,23,0));
+}
+
+.pc-name { font-weight: 600; font-size: 1.05rem; word-break: break-word; }
+.pc-count { font-size: .8rem; color: var(--text-muted); margin-top: 2px; }
+
+.pc-actions {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: var(--transition);
+}
+
+.project-card:hover .pc-actions, .project-card:focus-within .pc-actions { opacity: 1; }
+@media (hover: none) { .pc-actions { opacity: 1; } }
+
+.pc-actions .btn { background: rgba(11,14,23,.8); color: var(--text); backdrop-filter: blur(4px); }
+.pc-actions .btn:hover { background: rgba(11,14,23,1); }
+
+.project-card.new {
+  border: 2px dashed var(--border);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.project-card.new:hover { border-color: var(--primary); color: var(--primary); background: rgba(99,102,241,.06); }
+.project-card.new .plus { font-size: 2.6rem; line-height: 1; font-weight: 400; }
+
+/* ── Upload Zone ────────────────────────────────── */
+
+.upload-zone {
+  margin-bottom: 22px;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 22px 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: var(--transition);
+  background: var(--bg-surface);
+  position: relative;
+  overflow: hidden;
+}
+
+.upload-zone:hover, .upload-zone.drag-over { border-color: var(--primary); background: rgba(99,102,241,.06); }
+.upload-zone .uz-title { font-weight: 600; margin-bottom: 2px; }
+.upload-zone .uz-sub { font-size: .82rem; color: var(--text-muted); }
+.upload-zone input[type="file"] { display: none; }
+.upload-zone.uploading { pointer-events: none; border-color: var(--primary); }
+
+.upload-bar {
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  height: 3px;
+  background: var(--primary);
+  transition: width .3s ease;
+}
+
+/* ── Map rows ───────────────────────────────────── */
+
+.map-list { display: flex; flex-direction: column; gap: 12px; }
+
+.map-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  transition: var(--transition);
+}
+
+.map-row:hover { border-color: var(--border-focus); background: var(--bg-card-hover); }
+
+.mr-thumb {
+  width: 76px;
+  height: 76px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  position: relative;
+}
+
+.mr-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.mr-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.mr-name { font-weight: 600; font-size: 1rem; word-break: break-word; }
+
+.badge {
+  font-size: .72rem;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+
+.badge.ready { background: rgba(52,211,153,.15); color: var(--success); }
+.badge.processing { background: rgba(251,191,36,.12); color: var(--warning); }
+.badge.error { background: rgba(248,113,113,.12); color: var(--danger); }
+
+.mr-url {
+  direction: ltr;
+  text-align: left;
+  font-size: .78rem;
+  color: var(--primary);
+  font-family: Consolas, 'Courier New', monospace;
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 5px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.mr-note { font-size: .82rem; color: var(--text-muted); }
+.mr-error { font-size: .8rem; color: var(--danger); word-break: break-word; }
+
+.mr-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+
+.empty-state { text-align: center; padding: 50px 20px; color: var(--text-muted); }
+.empty-state .es-icon { font-size: 3rem; margin-bottom: 10px; opacity: .5; }
+
+/* ── Settings ───────────────────────────────────── */
+
+.settings-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  max-width: 600px;
+}
+
+.settings-card h3 { font-size: 1.05rem; font-weight: 600; margin-bottom: 4px; }
+.hint { font-size: .85rem; color: var(--text-muted); margin-bottom: 16px; }
+.hint code { color: var(--primary); direction: ltr; unicode-bidi: embed; }
+
+.field-group { display: flex; gap: 10px; }
+
+.field {
+  flex: 1;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: .95rem;
+  outline: none;
+  transition: var(--transition);
+}
+
+.field:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-glow); }
+.field::placeholder { color: var(--text-dim); }
+.field.ltr { direction: ltr; text-align: left; }
+
+/* ── Dialogs ────────────────────────────────────── */
+
+dialog {
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  color: var(--text);
+  box-shadow: 0 24px 80px rgba(0,0,0,.6);
+}
+
+dialog::backdrop { background: rgba(5,7,12,.75); backdrop-filter: blur(3px); }
+
+.form-dlg { width: min(420px, 92vw); padding: 22px; }
+.form-dlg h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 14px; }
+.form-dlg p { font-size: .9rem; color: var(--text-muted); margin-bottom: 14px; }
+.dlg-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+
+.map-dlg {
+  width: min(1700px, 95vw);
+  height: 92vh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.map-dlg[open] { display: flex; flex-direction: column; }
+
+.md-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.md-title { font-weight: 600; font-size: 1.05rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-opacity { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--text-muted); }
+.md-opacity input { accent-color: var(--primary); width: 110px; }
+#big-map { flex: 1; min-height: 0; direction: ltr; background: var(--bg); }
+
+/* ── Toast ──────────────────────────────────────── */
+
+.toast {
+  position: fixed;
+  bottom: 24px;
+  inset-inline-start: 24px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 20px;
+  font-size: .9rem;
+  box-shadow: 0 8px 30px rgba(0,0,0,.4);
+  animation: fadeIn .3s ease;
+  transition: opacity .3s;
+  z-index: 9999;
+}
+
+/* ── Responsive ─────────────────────────────────── */
+
+@media (max-width: 760px) {
+  .map-row { grid-template-columns: 56px minmax(0, 1fr); }
+  .mr-thumb { width: 56px; height: 56px; }
+  .mr-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .field-group { flex-direction: column; }
+  .project-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .md-opacity span { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header>
+    <!-- Version: advance this on each iteration -->
+    <a class="brand" href="#/">
+      <span aria-hidden="true">🗺️</span> XYZ Map Server
+      <span class="version">v1.10</span>
+    </a>
+    <a class="btn btn-ghost" href="#/settings" id="settings-link">⚙️ הגדרות</a>
+  </header>
+
+  <!-- ── Projects ──────────────────────────────── -->
+  <section class="view" id="view-projects" hidden>
+    <div class="view-head"><h2>הפרויקטים שלי</h2></div>
+    <div class="project-grid" id="project-grid"></div>
+  </section>
+
+  <!-- ── Single project ────────────────────────── -->
+  <section class="view" id="view-project" hidden>
+    <div class="view-head">
+      <a class="btn btn-ghost" href="#/">→ כל הפרויקטים</a>
+      <h2 id="project-title"></h2>
+      <button class="btn btn-ghost btn-icon" id="project-rename-btn" title="שינוי שם הפרויקט" aria-label="שינוי שם הפרויקט">✏️</button>
+      <span class="spacer"></span>
+    </div>
+
+    <div class="upload-zone" id="upload-zone" role="button" tabindex="0">
+      <div class="uz-title">📤 גררו לכאן קובץ GeoTIFF או לחצו להעלאת מפה לפרויקט</div>
+      <div class="uz-sub" id="uz-sub">קבצי ‎.tif / .tiff</div>
+      <input type="file" id="file-input" accept=".tif,.tiff,.geotiff">
+      <div class="upload-bar" id="upload-bar" style="width:0"></div>
+    </div>
+
+    <div class="map-list" id="map-list"></div>
+  </section>
+
+  <!-- ── Settings ──────────────────────────────── -->
+  <section class="view" id="view-settings" hidden>
+    <div class="view-head">
+      <a class="btn btn-ghost" href="#/">→ כל הפרויקטים</a>
+      <h2>הגדרות</h2>
+    </div>
+    <div class="settings-card">
+      <h3>דומיין</h3>
+      <p class="hint">
+        הדומיין הציבורי שממנו נבנות כתובות האריחים
+        (למשל <code>https://maps.yourdomain.com</code>).
+        השאירו ריק לשימוש בכתובות יחסיות.
+      </p>
+      <div class="field-group">
+        <input class="field ltr" type="text" id="domain-input" placeholder="https://maps.yourdomain.com">
+        <button class="btn btn-primary" id="save-domain-btn">שמירה</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- ── Big map viewer ──────────────────────────── -->
+<dialog class="map-dlg" id="map-dlg" aria-labelledby="map-dlg-title">
+  <div class="md-head">
+    <div class="md-title" id="map-dlg-title"></div>
+    <label class="md-opacity"><span>שקיפות</span>
+      <input type="range" id="map-opacity" min="0" max="100" value="100" aria-label="שקיפות המפה">
+    </label>
+    <button class="btn btn-soft" id="map-dlg-copy">📋 העתקת URL</button>
+    <button class="btn btn-ghost" id="map-dlg-close">✕ סגירה</button>
+  </div>
+  <div id="big-map"></div>
+</dialog>
+
+<!-- ── Generic form dialog (name / choose project) ── -->
+<dialog class="form-dlg" id="form-dlg">
+  <form method="dialog" id="form-dlg-form">
+    <h3 id="form-dlg-title"></h3>
+    <p id="form-dlg-text" hidden></p>
+    <input class="field" type="text" id="form-dlg-input" maxlength="120" autocomplete="off">
+    <select class="field" id="form-dlg-select"></select>
+    <div class="dlg-buttons">
+      <button type="button" class="btn btn-ghost" id="form-dlg-cancel">ביטול</button>
+      <button type="submit" value="ok" class="btn btn-primary" id="form-dlg-ok">אישור</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+/* ── State ─────────────────────────────────────── */
+let projects = [];
+let currentProject = null;      // { id, name, maps: [...] } while a project is open
+let domain = '';
+let pollTimer = null;
+let bigMap = null;
+let bigMapLayer = null;
+let bigMapId = null;
+const BASE_PATH = window.location.pathname.replace(/\/?$/, '/');
+const STATUS_LABEL = { ready: 'מוכנה', processing: 'בעיבוד…', error: 'שגיאה' };
+
+const $ = id => document.getElementById(id);
+
+/* ── API ───────────────────────────────────────── */
+async function api(path, method = 'GET', body) {
+  const res = await fetch('api/' + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = 'הפעולה נכשלה';
+    try { msg = (await res.json()).detail || msg; } catch (e) {}
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+/* ── Router ────────────────────────────────────── */
+function route() {
+  stopPolling();
+  const hash = location.hash.replace(/^#\/?/, '');
+  const [page, id] = hash.split('/');
+  ['projects', 'project', 'settings'].forEach(v => { $('view-' + v).hidden = true; });
+
+  if (page === 'p' && id) {
+    $('view-project').hidden = false;
+    if (!currentProject || currentProject.id !== id) {
+      currentProject = null;
+      $('project-title').textContent = '';
+      $('map-list').innerHTML = '';
+    }
+    loadProject(id);
+  } else if (page === 'settings') {
+    $('view-settings').hidden = false;
+  } else {
+    currentProject = null;
+    $('view-projects').hidden = false;
+    loadProjects();
+  }
+}
+window.addEventListener('hashchange', route);
+
+/* ── Projects grid ─────────────────────────────── */
+async function loadProjects() {
+  try {
+    projects = await api('projects');
+    renderProjects();
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+function coverTileUrl(m) {
+  // The single tile at the map's lowest zoom that contains its centre.
+  const z = m.min_zoom;
+  const lon = (m.bounds_west + m.bounds_east) / 2;
+  const lat = (m.bounds_south + m.bounds_north) / 2 * Math.PI / 180;
+  const n = Math.pow(2, z);
+  const x = Math.floor((lon + 180) / 360 * n);
+  const y = Math.floor((1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 * n);
+  return `${BASE_PATH}tiles/${m.id}/${z}/${x}/${y}.png`;
+}
+
+function coverImg(m) {
+  return m && m.status === 'ready'
+    ? `<img src="${coverTileUrl(m)}" alt="" loading="lazy" onerror="this.remove()">`
+    : '';
+}
+
+function mapsCountLabel(n) {
+  if (n === 0) return 'אין מפות עדיין';
+  if (n === 1) return 'מפה אחת';
+  return n + ' מפות';
+}
+
+function renderProjects() {
+  const cards = projects.map(p => `
+    <div class="project-card" data-id="${p.id}">
+      <button class="pc-open" data-act="open" aria-label="פתיחת הפרויקט ${esc(p.name)}">
+        <span class="pc-cover" aria-hidden="true">📁${coverImg(p.cover)}</span>
+        <span class="pc-info">
+          <span class="pc-name">${esc(p.name)}</span>
+          <div class="pc-count">${mapsCountLabel(p.map_count)}</div>
+        </span>
+      </button>
+      <div class="pc-actions">
+        <button class="btn btn-icon" data-act="rename" title="שינוי שם" aria-label="שינוי שם הפרויקט">✏️</button>
+        <button class="btn btn-icon" data-act="delete" title="מחיקה" aria-label="מחיקת הפרויקט">🗑️</button>
+      </div>
+    </div>`).join('');
+
+  $('project-grid').innerHTML = `
+    <button class="project-card new" id="new-project-btn">
+      <span class="plus" aria-hidden="true">+</span>
+      <span>פרויקט חדש</span>
+    </button>` + cards;
+}
+
+$('project-grid').addEventListener('click', async e => {
+  if (e.target.closest('#new-project-btn')) return createProject();
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const p = projects.find(x => x.id === btn.closest('.project-card').dataset.id);
+  if (!p) return;
+  if (btn.dataset.act === 'open') location.hash = '#/p/' + p.id;
+  if (btn.dataset.act === 'rename') { if (await renameProject(p)) loadProjects(); }
+  if (btn.dataset.act === 'delete') deleteProject(p);
+});
+
+async function createProject() {
+  const name = await askName('פרויקט חדש', '', 'שם הפרויקט');
+  if (!name) return;
+  try {
+    const p = await api('projects', 'POST', { name });
+    location.hash = '#/p/' + p.id;
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+async function renameProject(p) {
+  const name = await askName('שינוי שם הפרויקט', p.name);
+  if (!name || name === p.name) return false;
+  try {
+    await api('projects/' + p.id, 'PATCH', { name });
+    toast('✓ שם הפרויקט עודכן');
+    return true;
+  } catch (e) { toast('✗ ' + e.message, true); return false; }
+}
+
+async function deleteProject(p) {
+  const extra = p.map_count ? ` וגם את ${mapsCountLabel(p.map_count)} שבו, כולל האריחים` : '';
+  if (!confirm(`למחוק את הפרויקט "${p.name}"${extra}? לא ניתן לבטל את הפעולה.`)) return;
+  try {
+    await api('projects/' + p.id, 'DELETE');
+    toast('✓ הפרויקט נמחק');
+    loadProjects();
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+/* ── Single project ────────────────────────────── */
+async function loadProject(id) {
+  try {
+    const p = await api('projects/' + id);
+    if (location.hash !== '#/p/' + id) return;           // user navigated away meanwhile
+    const changed = JSON.stringify(p) !== JSON.stringify(currentProject);
+    currentProject = p;
+    if (changed) renderProject();
+    if (p.maps.some(m => m.status === 'processing')) startPolling(); else stopPolling();
+  } catch (e) {
+    stopPolling();
+    if (e.status === 404) { toast('✗ הפרויקט לא נמצא', true); location.hash = '#/'; }
+    else toast('✗ ' + e.message, true);
+  }
+}
+
+function tileUrl(mapId) {
+  const base = domain || '';
+  return base + (base ? '/' : '') + 'tiles/' + mapId + '/{z}/{x}/{y}.png';
+}
+
+function renderProject() {
+  const p = currentProject;
+  $('project-title').textContent = p.name;
+  document.title = p.name + ' · XYZ Map Server';
+
+  if (!p.maps.length) {
+    $('map-list').innerHTML = '<div class="empty-state"><div class="es-icon">🌍</div><p>אין עדיין מפות בפרויקט — העלו קובץ GeoTIFF כדי להתחיל</p></div>';
+    return;
+  }
+
+  $('map-list').innerHTML = p.maps.map(m => {
+    const isReady = m.status === 'ready';
+    let detail;
+    if (isReady) detail = `<div class="mr-url" title="כתובת האריחים">${esc(tileUrl(m.id))}</div>`;
+    else if (m.status === 'error') detail = `<div class="mr-error">${esc(m.error_message || 'שגיאה לא ידועה')}</div>`;
+    else detail = '<div class="mr-note">האריחים בהכנה, המפה תהיה זמינה בסיום העיבוד</div>';
+
+    return `
+      <div class="map-row" data-id="${m.id}">
+        <div class="mr-thumb" aria-hidden="true">🗺️${coverImg(m)}</div>
+        <div class="mr-main">
+          <div class="mr-title">
+            <span class="mr-name">${esc(m.name)}</span>
+            <span class="badge ${m.status}">${STATUS_LABEL[m.status] || esc(m.status)}</span>
+          </div>
+          ${detail}
+        </div>
+        <div class="mr-actions">
+          ${isReady ? `
+          <button class="btn btn-primary" data-act="view">🗺️ הצגת המפה</button>
+          <button class="btn btn-soft" data-act="copy">📋 העתקת URL</button>` : ''}
+          <button class="btn btn-ghost btn-icon" data-act="rename" title="שינוי שם" aria-label="שינוי שם המפה">✏️</button>
+          <button class="btn btn-ghost btn-icon" data-act="move" title="העברה לפרויקט אחר" aria-label="העברה לפרויקט אחר">📁</button>
+          <button class="btn btn-danger btn-icon" data-act="delete" title="מחיקה" aria-label="מחיקת המפה">🗑️</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+$('map-list').addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn || !currentProject) return;
+  const m = currentProject.maps.find(x => x.id === btn.closest('.map-row').dataset.id);
+  if (!m) return;
+  ({ view: openMap, copy: () => copyUrl(m.id, btn), rename: renameMap, move: moveMap, delete: deleteMap })[btn.dataset.act](m);
+});
+
+$('project-rename-btn').addEventListener('click', async () => {
+  if (currentProject && await renameProject(currentProject)) loadProject(currentProject.id);
+});
+
+async function renameMap(m) {
+  const name = await askName('שינוי שם המפה', m.name);
+  if (!name || name === m.name) return;
+  try {
+    await api('maps/' + m.id, 'PATCH', { name });
+    toast('✓ שם המפה עודכן');
+    loadProject(currentProject.id);
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+async function moveMap(m) {
+  try {
+    const others = (await api('projects')).filter(p => p.id !== currentProject.id);
+    if (!others.length) return toast('אין פרויקט אחר להעביר אליו — צרו קודם פרויקט נוסף');
+    const target = await askChoice(`העברת "${m.name}" לפרויקט אחר`, others.map(p => ({ value: p.id, label: p.name })));
+    if (!target) return;
+    await api('maps/' + m.id, 'PATCH', { project_id: target });
+    toast('✓ המפה הועברה');
+    loadProject(currentProject.id);
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+async function deleteMap(m) {
+  if (!confirm(`למחוק את המפה "${m.name}" ואת כל האריחים שלה?`)) return;
+  try {
+    await api('maps/' + m.id, 'DELETE');
+    toast('✓ המפה נמחקה');
+    loadProject(currentProject.id);
+  } catch (e) { toast('✗ ' + e.message, true); }
+}
+
+/* ── Big map viewer ────────────────────────────── */
+const mapDlg = $('map-dlg');
+
+function openMap(m) {
+  bigMapId = m.id;
+  $('map-dlg-title').textContent = m.name;
+  $('map-opacity').value = 100;
+  mapDlg.showModal();
+
+  bigMap = L.map('big-map', { attributionControl: false });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 22, maxNativeZoom: 20 }).addTo(bigMap);
+  const bounds = [[m.bounds_south, m.bounds_west], [m.bounds_north, m.bounds_east]];
+  bigMapLayer = L.tileLayer(BASE_PATH + 'tiles/' + m.id + '/{z}/{x}/{y}.png', {
+    bounds,                      // don't request tiles outside the map's extent
+    minZoom: m.min_zoom,
+    maxNativeZoom: m.max_zoom,   // keep zooming past the deepest tiles by upscaling them
+    maxZoom: m.max_zoom + 3,
+    errorTileUrl: '',
+  }).addTo(bigMap);
+  L.control.scale({ imperial: false }).addTo(bigMap);
+  bigMap.fitBounds(bounds);
+}
+
+mapDlg.addEventListener('close', () => {
+  if (bigMap) { bigMap.remove(); bigMap = null; bigMapLayer = null; }
+});
+mapDlg.addEventListener('click', e => { if (e.target === mapDlg) mapDlg.close(); });   // click on backdrop
+$('map-dlg-close').addEventListener('click', () => mapDlg.close());
+$('map-dlg-copy').addEventListener('click', e => copyUrl(bigMapId, e.currentTarget));
+$('map-opacity').addEventListener('input', e => { if (bigMapLayer) bigMapLayer.setOpacity(e.target.value / 100); });
+
+/* ── Form dialog (replaces prompt) ─────────────── */
+const formDlg = $('form-dlg');
+let formDlgResolve = null;
+
+function openFormDlg(title, mode) {
+  $('form-dlg-title').textContent = title;
+  $('form-dlg-input').hidden = mode !== 'input';
+  $('form-dlg-select').hidden = mode !== 'select';
+  formDlg.returnValue = '';
+  formDlg.showModal();
+  return new Promise(resolve => { formDlgResolve = resolve; });
+}
+
+function askName(title, initial, placeholder) {
+  const input = $('form-dlg-input');
+  input.value = initial || '';
+  input.placeholder = placeholder || '';
+  const promise = openFormDlg(title, 'input');
+  input.focus();
+  input.select();
+  return promise;
+}
+
+function askChoice(title, options) {
+  $('form-dlg-select').innerHTML = options.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+  const promise = openFormDlg(title, 'select');
+  $('form-dlg-select').focus();
+  return promise;
+}
+
+// The form has method="dialog": submitting closes the dialog with the OK button's value ("ok").
+$('form-dlg-cancel').addEventListener('click', () => formDlg.close(''));
+formDlg.addEventListener('close', () => {
+  let value = null;
+  if (formDlg.returnValue === 'ok') {
+    value = $('form-dlg-input').hidden ? $('form-dlg-select').value : $('form-dlg-input').value.trim();
+  }
+  if (formDlgResolve) { formDlgResolve(value || null); formDlgResolve = null; }
+});
+
+/* ── Upload ────────────────────────────────────── */
+const zone = $('upload-zone');
+const fileInput = $('file-input');
+const bar = $('upload-bar');
+const uzSub = $('uz-sub');
+const UZ_SUB_DEFAULT = uzSub.textContent;
+
+zone.addEventListener('click', () => fileInput.click());
+zone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+zone.addEventListener('drop', e => {
+  e.preventDefault();
+  zone.classList.remove('drag-over');
+  if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('click', e => e.stopPropagation());
+fileInput.addEventListener('change', () => { if (fileInput.files.length) uploadFile(fileInput.files[0]); });
+
+function uploadFile(file) {
+  if (!currentProject) return;
+  const projectId = currentProject.id;
+  zone.classList.add('uploading');
+  bar.style.width = '0%';
+
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('project_id', projectId);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', 'api/maps', true);
+
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const pct = Math.round(e.loaded / e.total * 100);
+    bar.style.width = pct + '%';
+    const mb = v => (v / (1024 * 1024)).toFixed(1);
+    uzSub.textContent = `מעלה: ${pct}% (${mb(e.loaded)} מתוך ${mb(e.total)} MB)`;
+  };
+
+  xhr.onload = () => {
+    if (xhr.status >= 200 && xhr.status < 300) {
+      bar.style.width = '100%';
+      toast('✓ הקובץ הועלה — מכין אריחים…');
+      if (currentProject && currentProject.id === projectId) loadProject(projectId);
+    } else {
+      let msg = 'ההעלאה נכשלה';
+      try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (e) {}
+      toast('✗ ' + msg, true);
+    }
+    resetZone();
+  };
+
+  xhr.onerror = () => { toast('✗ שגיאת רשת בזמן ההעלאה', true); resetZone(); };
+
+  function resetZone() {
+    setTimeout(() => {
+      zone.classList.remove('uploading');
+      bar.style.width = '0';
+      uzSub.textContent = UZ_SUB_DEFAULT;
+    }, 600);
+    fileInput.value = '';
+  }
+
+  xhr.send(fd);
+}
+
+/* ── Copy URL ──────────────────────────────────── */
+function copyUrl(mapId, btn) {
+  const url = tileUrl(mapId);
+  const original = btn.innerHTML;
+  const onCopy = () => {
+    btn.classList.add('copied');
+    btn.innerHTML = '✓ הועתק';
+    setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = original; }, 1500);
+  };
+
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(url).then(onCopy, () => toast('✗ ההעתקה נכשלה', true));
+    return;
+  }
+  // Fallback for plain-http deployments. Appended next to the button so it also works inside an open dialog.
+  const ta = document.createElement('textarea');
+  ta.value = url;
+  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  btn.parentNode.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); onCopy(); } catch (err) { toast('✗ ההעתקה נכשלה', true); }
+  ta.remove();
+}
+
+/* ── Settings ──────────────────────────────────── */
+async function loadSettings() {
+  try {
+    domain = (await api('settings')).domain || '';
+    $('domain-input').value = domain;
+  } catch (e) { console.error(e); }
+}
+
+$('save-domain-btn').addEventListener('click', async () => {
+  try {
+    domain = (await api('settings', 'PUT', { domain: $('domain-input').value.trim() })).domain;
+    $('domain-input').value = domain;
+    toast('✓ הדומיין נשמר');
+  } catch (e) { toast('✗ ' + e.message, true); }
+});
+
+/* ── Polling (while maps are processing) ───────── */
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => { if (currentProject) loadProject(currentProject.id); }, 3000);
+}
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+/* ── Helpers ───────────────────────────────────── */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function toast(msg, isError) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.setAttribute('role', 'status');
+  el.style.borderColor = isError ? 'var(--danger)' : 'var(--success)';
+  el.textContent = msg;
+  // Inside an open modal dialog the page behind is inert, so show the toast in the top-most dialog.
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 2500);
+}
+
+/* ── Init ──────────────────────────────────────── */
+loadSettings().then(route);
+</script>
+</body>
+</html>

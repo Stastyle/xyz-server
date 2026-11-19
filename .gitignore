@@ -1,0 +1,7 @@
+data/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/settings.local.json
+.deployed-commit
+.auto-update.lock

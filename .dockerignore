@@ -1,0 +1,10 @@
+data/
+__pycache__/
+*.pyc
+.git
+.gitignore
+*.md
+deploy/
+docs/
+.claude/
+.pytest_cache/

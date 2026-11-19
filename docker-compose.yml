@@ -1,0 +1,17 @@
+services:
+  xyz-server:
+    build: .
+    container_name: xyz-server
+    volumes:
+      - xyz-data:/data
+    restart: unless-stopped
+    networks:
+      - internal-proxy
+
+volumes:
+  xyz-data:
+
+
+networks:
+  internal-proxy:
+    external: true
