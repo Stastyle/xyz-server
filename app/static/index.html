@@ -433,7 +433,7 @@ dialog::backdrop { background: rgba(5,7,12,.75); backdrop-filter: blur(3px); }
     <!-- Version: advance this on each iteration -->
     <a class="brand" href="#/">
       <span aria-hidden="true">🗺️</span> XYZ Map Server
-      <span class="version">v1.11</span>
+      <span class="version">v1.12</span>
     </a>
     <a class="btn btn-ghost" href="#/settings" id="settings-link">⚙️ הגדרות</a>
   </header>
@@ -493,7 +493,6 @@ dialog::backdrop { background: rgba(5,7,12,.75); backdrop-filter: blur(3px); }
       <input type="range" id="map-opacity" min="0" max="100" value="100" aria-label="שקיפות המפה">
     </label>
     <button class="btn btn-soft" id="map-dlg-copy">📋 העתקת URL</button>
-    <button class="btn btn-soft" id="map-dlg-pdf" title="ייצוא המפה כולה לדף A0 עם חץ צפון">📄 ייצוא PDF</button>
     <button class="btn btn-ghost" id="map-dlg-close">✕ סגירה</button>
   </div>
   <div id="big-map"></div>
@@ -522,7 +521,6 @@ let pollTimer = null;
 let bigMap = null;
 let bigMapLayer = null;
 let bigMapId = null;
-let bigMapItem = null;
 const BASE_PATH = window.location.pathname.replace(/\/?$/, '/');
 const STATUS_LABEL = { ready: 'מוכנה', processing: 'בעיבוד…', error: 'שגיאה' };
 
@@ -672,7 +670,7 @@ async function loadProject(id) {
     const changed = JSON.stringify(p) !== JSON.stringify(currentProject);
     currentProject = p;
     if (changed) renderProject();
-    if (p.maps.some(m => m.status === 'processing')) startPolling(); else stopPolling();
+    if (p.maps.some(m => m.status === 'processing' || m.pdf === 'processing')) startPolling(); else stopPolling();
   } catch (e) {
     stopPolling();
     if (e.status === 404) { toast('✗ הפרויקט לא נמצא', true); location.hash = '#/'; }
@@ -716,8 +714,7 @@ function renderProject() {
           ${isReady ? `
           <button class="btn btn-primary" data-act="view">🗺️ הצגת המפה</button>
           <button class="btn btn-soft" data-act="copy">📋 העתקת URL</button>
-          <button class="btn btn-soft" data-act="pdf" title="ייצוא המפה כולה לדף A0 עם חץ צפון">📄 ייצוא PDF</button>
-          <button class="btn btn-soft btn-icon" data-act="pdflink" title="העתקת קישור ציבורי לקובץ ה-PDF" aria-label="העתקת קישור ל-PDF">🔗</button>` : ''}
+          ${pdfButtons(m)}` : ''}
           <button class="btn btn-ghost btn-icon" data-act="rename" title="שינוי שם" aria-label="שינוי שם המפה">✏️</button>
           <button class="btn btn-ghost btn-icon" data-act="move" title="העברה לפרויקט אחר" aria-label="העברה לפרויקט אחר">📁</button>
           <button class="btn btn-danger btn-icon" data-act="delete" title="מחיקה" aria-label="מחיקת המפה">🗑️</button>
@@ -774,7 +771,6 @@ const mapDlg = $('map-dlg');
 
 function openMap(m) {
   bigMapId = m.id;
-  bigMapItem = m;
   $('map-dlg-title').textContent = m.name;
   $('map-opacity').value = 100;
   mapDlg.showModal();
@@ -804,7 +800,6 @@ mapDlg.addEventListener('close', () => {
 mapDlg.addEventListener('click', e => { if (e.target === mapDlg) mapDlg.close(); });   // click on backdrop
 $('map-dlg-close').addEventListener('click', () => mapDlg.close());
 $('map-dlg-copy').addEventListener('click', e => copyUrl(bigMapId, e.currentTarget));
-$('map-dlg-pdf').addEventListener('click', e => { if (bigMapItem) exportPdf(bigMapItem, e.currentTarget); });
 $('map-opacity').addEventListener('input', e => { if (bigMapLayer) bigMapLayer.setOpacity(e.target.value / 100); });
 
 /* ── Form dialog (replaces prompt) ─────────────── */
@@ -944,32 +939,30 @@ function copyUrl(mapId, btn, url) {
 }
 
 /* ── Export PDF (A0, whole map + north arrow) ──── */
+function pdfButtons(m) {
+  if (m.pdf === 'ready') {
+    // A plain link: the browser downloads straight from the server, nothing is buffered in the page.
+    return `<a class="btn btn-soft" href="${BASE_PATH}tiles/${m.id}/export.pdf" download="${esc(m.name)}.pdf" title="דף A0 עם המפה כולה וחץ צפון">⬇️ הורד PDF</a>
+          <button class="btn btn-soft btn-icon" data-act="pdflink" title="העתקת קישור ציבורי לקובץ ה-PDF" aria-label="העתקת קישור ל-PDF">🔗</button>`;
+  }
+  if (m.pdf === 'processing') return '<button class="btn btn-soft" disabled>⏳ מכין PDF…</button>';
+  const failed = m.pdf === 'error';
+  const title = failed ? 'הייצוא הקודם נכשל — לחצו לניסיון נוסף' : 'ייצוא המפה כולה לדף A0 עם חץ צפון';
+  return `<button class="btn btn-soft" data-act="pdf" title="${title}">📄 ייצוא PDF${failed ? ' ⚠️' : ''}</button>`;
+}
+
 async function exportPdf(m, btn) {
   if (btn.disabled) return;
-  const original = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = '⏳ מכין PDF…';
   try {
-    const res = await fetch(BASE_PATH + 'tiles/' + m.id + '/export.pdf');
-    if (!res.ok) {
-      let msg = 'ייצוא ה-PDF נכשל';
-      try { msg = (await res.json()).detail || msg; } catch (e) {}
-      throw new Error(msg);
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = m.name + '.pdf';
-    btn.parentNode.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast('✓ קובץ ה-PDF ירד');
+    await api('maps/' + m.id + '/pdf', 'POST');
+    toast('ה-PDF בהכנה — כפתור ההורדה יופיע כשיהיה מוכן');
+    if (currentProject) loadProject(currentProject.id);     // starts polling until it is ready
   } catch (e) {
     toast('✗ ' + e.message, true);
-  } finally {
     btn.disabled = false;
-    btn.innerHTML = original;
+    btn.innerHTML = '📄 ייצוא PDF';
   }
 }
 

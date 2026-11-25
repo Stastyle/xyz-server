@@ -31,6 +31,7 @@ TILES_DIR = os.path.join(DATA_DIR, "tiles")
 
 # Rendering an A0 page is heavy on memory, so only one export runs at a time.
 _export_lock = threading.Lock()
+_pdf_jobs = {}     # map id -> "processing" | "error" (in memory; a finished export is just the file)
 
 app = FastAPI(title="XYZ Map Server")
 
@@ -94,7 +95,7 @@ def create_project(body: ProjectBody):
 @app.get("/api/projects/{project_id}")
 def get_project_detail(project_id: str):
     p = _require_project(project_id)
-    p["maps"] = get_project_maps(project_id)
+    p["maps"] = [_with_pdf(m) for m in get_project_maps(project_id)]
     return p
 
 
@@ -222,35 +223,68 @@ def serve_tile(map_id: str, z: int, x: int, y: int):
     return FileResponse(tile_path, media_type="image/png")
 
 
-@app.get("/tiles/{map_id}/export.pdf")
-def export_map(map_id: str):
-    """The whole map as a single A0 page with a north arrow.
+# ── PDF export ──────────────────────────────────────────────────────
 
-    Lives under /tiles/<map id>/ so the link is as public as the tiles themselves.
-    """
+def _pdf_path(map_id: str) -> str:
+    # Inside the map's tile directory: public like the tiles, and removed together with them.
+    return os.path.join(TILES_DIR, map_id, "export.pdf")
+
+
+def _pdf_status(map_id: str) -> str:
+    """none | processing | ready | error"""
+    if os.path.isfile(_pdf_path(map_id)):
+        return "ready"
+    return _pdf_jobs.get(map_id, "none")
+
+
+def _with_pdf(m: dict) -> dict:
+    m["pdf"] = _pdf_status(m["id"])
+    return m
+
+
+def _export_pdf_job(m: dict):
+    map_id = m["id"]
+    pdf_path = _pdf_path(map_id)
+    tmp_path = pdf_path + ".tmp"
+    try:
+        with _export_lock:
+            export_map_pdf(
+                os.path.join(TILES_DIR, map_id),
+                (m["bounds_west"], m["bounds_south"], m["bounds_east"], m["bounds_north"]),
+                m["min_zoom"], m["max_zoom"], tmp_path,
+            )
+            os.replace(tmp_path, pdf_path)
+        _pdf_jobs.pop(map_id, None)
+    except Exception:
+        logger.exception("PDF export failed for map %s", map_id)
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        _pdf_jobs[map_id] = "error"
+
+
+@app.post("/api/maps/{map_id}/pdf")
+def start_pdf_export(map_id: str):
+    """Start building the A0 PDF in the background (no-op if it exists or is being built)."""
     m = get_map(map_id)
     if not m:
         raise HTTPException(404, "Map not found")
     if m["status"] != "ready":
         raise HTTPException(409, "Map is not ready yet")
+    if _pdf_status(map_id) in ("none", "error"):
+        _pdf_jobs[map_id] = "processing"
+        threading.Thread(target=_export_pdf_job, args=(m,), daemon=True).start()
+    return {"pdf": _pdf_status(map_id)}
 
-    pdf_path = os.path.join(TILES_DIR, map_id, "export.pdf")   # removed together with the tiles
-    with _export_lock:
-        if not os.path.isfile(pdf_path):       # rendered once, then served from disk
-            upload_path = os.path.join(UPLOADS_DIR, f"{map_id}.tif")
-            if not os.path.isfile(upload_path):
-                raise HTTPException(404, "The original GeoTIFF is no longer on the server")
-            tmp_path = pdf_path + ".tmp"
-            try:
-                export_map_pdf(upload_path, tmp_path)
-                os.replace(tmp_path, pdf_path)
-            except Exception:
-                logger.exception("PDF export failed for map %s", map_id)
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
-                raise HTTPException(500, "PDF export failed")
 
-    return FileResponse(pdf_path, media_type="application/pdf", filename=f"{m['name']}.pdf",
+@app.get("/tiles/{map_id}/export.pdf")
+def serve_pdf(map_id: str):
+    """The exported PDF. Lives under /tiles/<map id>/ so the link is as public as the tiles."""
+    pdf_path = _pdf_path(map_id)
+    if not os.path.isfile(pdf_path):
+        raise HTTPException(404, "PDF was not exported yet")
+    m = get_map(map_id)
+    name = m["name"] if m else map_id
+    return FileResponse(pdf_path, media_type="application/pdf", filename=f"{name}.pdf",
                         content_disposition_type="inline")
 
 
