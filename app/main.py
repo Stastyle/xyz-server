@@ -48,6 +48,7 @@ def startup():
     os.makedirs(UPLOADS_DIR, exist_ok=True)
     os.makedirs(TILES_DIR, exist_ok=True)
     init_db()
+    threading.Thread(target=_backfill_pdfs, daemon=True).start()
 
 
 # ── UI ──────────────────────────────────────────────────────────────
@@ -165,6 +166,10 @@ def _process_map(map_id: str, upload_path: str):
     except Exception as e:
         logger.exception("Failed to process map %s", map_id)
         update_map_error(map_id, str(e))
+        return
+    # The PDF comes with every map. A failure here leaves the map usable (the UI offers a retry).
+    _pdf_jobs[map_id] = "processing"
+    _export_pdf_job(get_map(map_id))
 
 
 def _delete_map_files(map_id: str):
@@ -262,9 +267,18 @@ def _export_pdf_job(m: dict):
         _pdf_jobs[map_id] = "error"
 
 
+def _backfill_pdfs():
+    """On startup: build the PDF of every ready map that does not have one yet."""
+    pending = [m for m in get_all_maps() if m["status"] == "ready" and _pdf_status(m["id"]) == "none"]
+    for m in pending:
+        _pdf_jobs[m["id"]] = "processing"
+    for m in pending:
+        _export_pdf_job(m)
+
+
 @app.post("/api/maps/{map_id}/pdf")
 def start_pdf_export(map_id: str):
-    """Start building the A0 PDF in the background (no-op if it exists or is being built)."""
+    """Build the A0 PDF in the background. Normally automatic; this is the retry after a failure."""
     m = get_map(map_id)
     if not m:
         raise HTTPException(404, "Map not found")
