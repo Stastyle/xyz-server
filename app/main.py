@@ -1,5 +1,6 @@
 import os
 import uuid
+import threading
 import shutil
 import logging
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from .database import (
     delete_project_record, get_or_create_default_project,
 )
 from .tile_generator import get_geotiff_info, generate_tiles
+from .pdf_export import export_map_pdf
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -26,6 +28,9 @@ logger = logging.getLogger(__name__)
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
 TILES_DIR = os.path.join(DATA_DIR, "tiles")
+
+# Rendering an A0 page is heavy on memory, so only one export runs at a time.
+_export_lock = threading.Lock()
 
 app = FastAPI(title="XYZ Map Server")
 
@@ -215,6 +220,38 @@ def serve_tile(map_id: str, z: int, x: int, y: int):
     if not os.path.isfile(tile_path):
         raise HTTPException(404, "Tile not found")
     return FileResponse(tile_path, media_type="image/png")
+
+
+@app.get("/tiles/{map_id}/export.pdf")
+def export_map(map_id: str):
+    """The whole map as a single A0 page with a north arrow.
+
+    Lives under /tiles/<map id>/ so the link is as public as the tiles themselves.
+    """
+    m = get_map(map_id)
+    if not m:
+        raise HTTPException(404, "Map not found")
+    if m["status"] != "ready":
+        raise HTTPException(409, "Map is not ready yet")
+
+    pdf_path = os.path.join(TILES_DIR, map_id, "export.pdf")   # removed together with the tiles
+    with _export_lock:
+        if not os.path.isfile(pdf_path):       # rendered once, then served from disk
+            upload_path = os.path.join(UPLOADS_DIR, f"{map_id}.tif")
+            if not os.path.isfile(upload_path):
+                raise HTTPException(404, "The original GeoTIFF is no longer on the server")
+            tmp_path = pdf_path + ".tmp"
+            try:
+                export_map_pdf(upload_path, tmp_path)
+                os.replace(tmp_path, pdf_path)
+            except Exception:
+                logger.exception("PDF export failed for map %s", map_id)
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                raise HTTPException(500, "PDF export failed")
+
+    return FileResponse(pdf_path, media_type="application/pdf", filename=f"{m['name']}.pdf",
+                        content_disposition_type="inline")
 
 
 # ── Settings ────────────────────────────────────────────────────────
