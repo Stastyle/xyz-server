@@ -5,3 +5,4 @@ __pycache__/
 .claude/settings.local.json
 .deployed-commit
 .auto-update.lock
+docker-compose.override.yml

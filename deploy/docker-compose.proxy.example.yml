@@ -1,0 +1,21 @@
+# Example: run behind a reverse proxy (e.g. Nginx Proxy Manager) on a shared Docker network,
+# without publishing a port on the host.
+#
+#   cp deploy/docker-compose.proxy.example.yml docker-compose.override.yml
+#   docker compose up -d --build
+#
+# docker-compose.override.yml is read automatically by Docker Compose and is git-ignored,
+# so it survives auto-updates.
+services:
+  xyz-server:
+    ports: !reset []
+    networks:
+      proxy:
+        # A fixed address helps proxies that resolve the container name only when they load
+        # their config (otherwise a redeploy that changes the IP makes the proxy answer 502).
+        ipv4_address: 172.26.0.10
+
+networks:
+  proxy:
+    name: internal-proxy   # the network your proxy is attached to
+    external: true
