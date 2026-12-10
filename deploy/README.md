@@ -18,7 +18,7 @@ Requirements: `git`, `docker compose`, `flock` (part of util-linux) and `cron`.
    ```
 
    Add the printed public key at
-   GitHub → `Stastyle/xyz-server` → Settings → Deploy keys → *Add deploy key* (leave "Allow write access" off).
+   GitHub → `m-eylon/xyz-server` → Settings → Deploy keys → *Add deploy key* (leave "Allow write access" off).
 
    Then tell SSH to use it for this repo, in `~/.ssh/config`:
 
@@ -37,7 +37,7 @@ Requirements: `git`, `docker compose`, `flock` (part of util-linux) and `cron`.
    (the old data would still exist, under the old name).
 
    ```sh
-   git clone git@github-xyz-server:Stastyle/xyz-server.git ~/xyz-server
+   git clone git@github-xyz-server:m-eylon/xyz-server.git ~/xyz-server
    ```
 
 3. **Run the first deploy by hand** and check the maps are still there:
@@ -65,3 +65,12 @@ as `db.sqlite.bak-before-projects`.
 - The log shows each update; a failed build is retried on the next run.
 - If the script reports that it cannot fast-forward, someone edited files on the server:
   inspect with `git status`, then `git reset --hard origin/main` to discard those edits.
+
+## Repository move
+
+On 2026-12-10 the repo moved from `Stastyle/xyz-server` to `m-eylon/xyz-server`.
+The server's deploy key was moved to the new repo and the checkout's `origin` was repointed:
+
+```sh
+git -C ~/xyz-server remote set-url origin git@github-xyz-server:m-eylon/xyz-server.git
+```
