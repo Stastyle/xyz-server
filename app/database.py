@@ -71,7 +71,7 @@ def _execute(query, params=(), commit=False):
         return cursor
 
 
-DEFAULT_PROJECT_NAME = "כללי"
+DEFAULT_PROJECT_NAME = "General"
 
 
 def insert_project(project_id, name, created_at):

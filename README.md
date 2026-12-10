@@ -13,8 +13,6 @@ https://maps.example.com/tiles/3f9a1c2e/{z}/{x}/{y}.png
 
 into any app that takes an XYZ tile layer.
 
-> The web interface is in **Hebrew** (right-to-left). The API and this documentation are in English.
-
 ## Features
 
 - **GeoTIFF → XYZ tiles.** Any projection GDAL understands is reprojected to Web Mercator
@@ -44,8 +42,8 @@ cd xyz-server
 docker compose up -d --build
 ```
 
-Open <http://localhost:8123>, create a project, open it and drop a GeoTIFF on the upload area. When the map is marked ready, click **📋 העתקת URL**
-(copy URL) to get its tile URL.
+Open <http://localhost:8123>, create a project, open it and drop a GeoTIFF on the upload area. When the map is marked ready, click **📋 Copy URL**
+to get its tile URL.
 
 Data (the SQLite database, uploaded files, tiles and PDFs) is kept in the `xyz-data` Docker volume,
 so it survives rebuilds and updates.
@@ -114,7 +112,7 @@ Interactive API docs are served at `/docs` (Swagger UI) and `/redoc`.
 | `PATCH` | `/api/projects/{id}` | Rename: `{"name": "..."}` |
 | `DELETE` | `/api/projects/{id}` | Delete a project with all its maps and tiles |
 | `GET` | `/api/maps` | All maps |
-| `POST` | `/api/maps` | Upload a GeoTIFF (multipart: `file`, optional `name`, `project_id`) |
+| `POST` | `/api/maps` | Upload a GeoTIFF (multipart: `file`, optional `name`, `project_id`; without a project it goes to **General**) |
 | `GET` | `/api/maps/{id}` | One map: status (`processing`, `ready`, `error`), bounds, zoom range |
 | `PATCH` | `/api/maps/{id}` | Rename and/or move: `{"name": "...", "project_id": "..."}` |
 | `DELETE` | `/api/maps/{id}` | Delete a map and its tiles |
@@ -129,6 +127,9 @@ Example: upload from the command line and get the map id back:
 curl -F file=@orthophoto.tif -F name="Site A" http://localhost:8123/api/maps
 # {"id":"3f9a1c2e","status":"processing"}
 ```
+
+An upload without `project_id` goes to the default project, **General**, which is created on first
+use.
 
 ## Project layout
 
