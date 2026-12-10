@@ -164,3 +164,7 @@ DATA_DIR=./data uvicorn app.main:app --reload --port 8123
 ```
 
 Database migrations run automatically on startup (`init_db` in `app/database.py`).
+
+## License
+
+[MIT](LICENSE)
