@@ -20,8 +20,9 @@ into any app that takes an XYZ tile layer.
   chosen automatically from the image resolution.
 - **Projects.** Group maps into projects; rename maps and projects, move maps between projects,
   delete them (with their tiles). Each project card shows a thumbnail of its latest map.
-- **Map viewer.** Open any map over an OpenStreetMap basemap, with an opacity slider and a scale bar.
-  You can zoom up to three levels past the deepest tiles.
+- **Map viewer.** Open any map over a choice of basemaps, a street map (OpenStreetMap) or satellite
+  imagery (Esri World Imagery), with an opacity slider and a scale bar. The choice is remembered in
+  the browser. You can zoom up to three levels past the deepest tiles.
 - **One-click tile URL.** Copy the `{z}/{x}/{y}` URL of a map. Set your public domain once in
   Settings and copied URLs are absolute.
 - **A0 PDF export.** Every map gets a single-page A0 PDF with the whole map fitted to the page,
