@@ -766,6 +766,30 @@ async function deleteMap(m) {
 /* ── Big map viewer ────────────────────────────── */
 const mapDlg = $('map-dlg');
 
+const BASEMAPS = {
+  Map: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxNativeZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+  },
+  Satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',   // y before x
+    maxNativeZoom: 18,   // deeper tiles are a "no data" placeholder outside cities; upscale instead
+    attribution: 'Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> | Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community',
+  },
+};
+const BASEMAP_KEY = 'xyz-basemap';
+
+// Storage can be blocked by the browser; the viewer then just starts on the default basemap.
+function savedBasemap() {
+  let name = null;
+  try { name = localStorage.getItem(BASEMAP_KEY); } catch (e) {}
+  return Object.hasOwn(BASEMAPS, name) ? name : 'Map';
+}
+function saveBasemap(name) {
+  try { localStorage.setItem(BASEMAP_KEY, name); } catch (e) {}
+}
+
 function openMap(m) {
   bigMapId = m.id;
   $('map-dlg-title').textContent = m.name;
@@ -774,11 +798,14 @@ function openMap(m) {
 
   bigMap = L.map('big-map');
   bigMap.attributionControl.setPrefix(false);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 22,
-    maxNativeZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-  }).addTo(bigMap);
+  const basemaps = {};
+  for (const [name, { url, ...options }] of Object.entries(BASEMAPS)) {
+    basemaps[name] = L.tileLayer(url, { maxZoom: 22, ...options });
+  }
+  basemaps[savedBasemap()].addTo(bigMap);
+  // autoZIndex would stack the second basemap above the user's map
+  L.control.layers(basemaps, null, { collapsed: false, autoZIndex: false }).addTo(bigMap);
+  bigMap.on('baselayerchange', e => saveBasemap(e.name));
   const bounds = [[m.bounds_south, m.bounds_west], [m.bounds_north, m.bounds_east]];
   bigMapLayer = L.tileLayer(BASE_PATH + 'tiles/' + m.id + '/{z}/{x}/{y}.png', {
     bounds,                      // don't request tiles outside the map's extent
@@ -786,6 +813,7 @@ function openMap(m) {
     maxNativeZoom: m.max_zoom,   // keep zooming past the deepest tiles by upscaling them
     maxZoom: m.max_zoom + 3,
     errorTileUrl: '',
+    zIndex: 2,                   // stay above the basemap when it is switched
   }).addTo(bigMap);
   L.control.scale({ imperial: false }).addTo(bigMap);
   bigMap.fitBounds(bounds);
